@@ -1,0 +1,78 @@
+.recap-entry[hidden] {
+  display: none !important;
+}
+.app-layout button.recap-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 7px 12px;
+  color: var(--ink);
+  border: 1px solid var(--border-strong, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--card-bg));
+  font: inherit;
+  font-weight: 650;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.recap-entry i {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, var(--ink) 0 1px, transparent 1.5px 3px);
+  border: 1px solid currentColor;
+}
+.recap-entry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+[data-theme^='form'] .app-layout .recap-entry {
+  border-radius: var(--radius-sm, 10px);
+  box-shadow: var(--form-relief);
+}
+[data-palette='sakura'] .app-layout .recap-entry {
+  border-radius: 18px 6px 18px 6px;
+}
+[data-palette='carbon'] .app-layout .recap-entry {
+  box-shadow:
+    inset 0 1px 1px #fff3,
+    0 2px 3px #0005;
+}
+[data-theme='noir'] .app-layout .recap-entry {
+  border-radius: 2px;
+}
+[data-theme='spotify'] .app-layout .recap-entry {
+  border-radius: 99px;
+}
+#recapDialog {
+  margin: auto;
+  width: min(1120px, 96vw);
+  height: min(930px, 94dvh);
+  max-width: 100vw;
+  max-height: 100dvh;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0;
+  background: var(--card-bg);
+  overflow: hidden;
+}
+#recapDialog::backdrop {
+  background: #0d0a11b0;
+}
+#recapDialog iframe {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border: 0;
+}
+@media (max-width: 650px) {
+  #recapDialog {
+    width: 100vw;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+}

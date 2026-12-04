@@ -329,7 +329,7 @@
         // writes it into cache, then re-try server analysis.
         if (!result && (!failure || decoderMissing || failure.message?.includes("404"))) {
           try {
-            const cacheResponse = await fetch("/api/cached-track/" + encodeURIComponent(track.id) + "?phoneUrl=" + encodeURIComponent(this.phoneUrl), { signal: run.controller.signal });
+            const cacheResponse = await fetch("/api/cached-track/" + encodeURIComponent(track.id) + "?fallbackPhoneUrl=" + encodeURIComponent(this.phoneUrl), { signal: run.controller.signal });
             if (cacheResponse.ok && active()) {
               // Now that the file is written to server cache, re-attempt server analysis
               if (!decoderMissing) try {

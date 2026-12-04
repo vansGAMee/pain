@@ -636,10 +636,10 @@
   let syncNotice=null,lastSyncNotice=0,lastSyncFailure=null;
   function showSyncStatus(status,manual=false){
     if(status?.state==='ok'){syncNotice?.remove();syncNotice=null;lastSyncFailure=null;return;}
-    if(status?.state!=='error'||(!manual&&(!localStorage.getItem('pain_phone_url')||lastSyncFailure===status.code||Date.now()-lastSyncNotice<180000)))return;
+    if(status?.state!=='error'||(!manual&&(!state.devices.length||!localStorage.getItem('pain_phone_url')||lastSyncFailure===status.code||Date.now()-lastSyncNotice<180000)))return;
     const messages={
       address:['Введите адрес из PAIN на телефоне в разделе «Устройства».','Enter the address shown in PAIN on the phone, in Devices.'],
-      connection:['Телефон недоступен. Откройте PAIN на нём и сверьте адрес в разделе «Устройства».','Phone unavailable. Open PAIN on it and compare its address in Devices.'],
+      connection:['Телефон недоступен. Откройте PAIN на телефоне в той же сети Wi-Fi.','Phone unavailable. Open PAIN on your phone on the same Wi-Fi.'],
       update:['Телефон не поддерживает этот обмен. Обнови PAIN на телефоне и ПК, затем нажми «Синхронизировать всё».','This sync is unavailable on the phone. Update PAIN on both devices, then choose Sync All.'],
       format:['Телефон прислал неполные данные. Данные на ПК сохранены. Дождись сканирования и проверь обновления PAIN на обоих устройствах.','The phone returned incomplete data. PC data is safe. Wait for its scan to finish and check PAIN updates on both devices.'],
       conflict:['Данные изменились во время обмена. Повторите синхронизацию.','Data changed during the exchange. Sync again.']
@@ -838,12 +838,13 @@
     syncExcludedTracksFromServer();
     syncFavoriteMomentsFromServer();
     setupEventListeners();
-    setupNetworkSettings();
+    YearRecapEntry.init(() => ({tracks:state.tracks,stats:state.stats,lang:state.lang,reduced:state.reducedMotion || state.performanceMode==='maximum'}));
+    const networkSettingsReady = setupNetworkSettings();
     window.addEventListener('pain:dj-changed',syncSharedAudio);
     setInterval(() => { if (!document.hidden) { scheduleGreeting(); if(state.currentView==='home')renderHome(); } }, 60000);
     document.addEventListener('visibilitychange', scheduleGreeting);
-    setTimeout(() => checkForUpdates(false, true), 800);
-    setInterval(() => {if(window.PainNetwork?.autoUpdates!==false)checkForUpdates(true,true);},6 * 60 * 60 * 1000);
+    setTimeout(() => networkSettingsReady.then(() => checkForUpdates(false, true)), 800);
+    setInterval(() => {if(window.PainNetwork?.autoUpdates===true)checkForUpdates(true,true);},6 * 60 * 60 * 1000);
     window.addEventListener('pain:show-player',()=>switchView('player'));
     let homeFrame=0;
     window.addEventListener('pain:queue-ui',()=>{
@@ -2690,7 +2691,7 @@
       transitionProfiles.set(key, result); return result;
     } catch (_) { return null; }
   }
-  function sourceFor(track) { if(window.PainTogether?.active&&track._listenUid)return `/api/listen/audio/${encodeURIComponent(track._listenUid)}`;return `/api/cached-track/${encodeURIComponent(track.id)}?phoneUrl=${encodeURIComponent(state.phoneUrl)}`; }
+  function sourceFor(track) { if(window.PainTogether?.active&&track._listenUid)return `/api/listen/audio/${encodeURIComponent(track._listenUid)}`;return `/api/cached-track/${encodeURIComponent(track.id)}?fallbackPhoneUrl=${encodeURIComponent(state.phoneUrl)}`; }
   function deckGain(deck) { return (deck === deckA ? gainNodeA : gainNodeB)?.gain; }
   function rampDeck(deck, target, seconds = .02) {
     const gain = deckGain(deck); if (!gain || !audioCtx) return;
@@ -2870,7 +2871,7 @@
           } catch (e) {
             reportPlaybackFailure(track,request,e);
           }
-        }
+        } else reportPlaybackFailure(track,request,err);
         if (request === playbackRequest) syncPlaybackState();
       });
     } else {
@@ -2929,7 +2930,7 @@
           } catch (e) {
             reportPlaybackFailure(track,request,e);
           }
-        }
+        } else reportPlaybackFailure(track,request,err);
         if (request === playbackRequest) syncPlaybackState();
       });
     }
@@ -3013,7 +3014,7 @@
     const controller = bpmAnalysisController = new AbortController();
 
     try {
-      const srcUrl = `/api/cached-track/${encodeURIComponent(track.id)}?phoneUrl=${encodeURIComponent(state.phoneUrl)}`;
+      const srcUrl = `/api/cached-track/${encodeURIComponent(track.id)}?fallbackPhoneUrl=${encodeURIComponent(state.phoneUrl)}`;
       const resp = await fetch(srcUrl, { headers: { Range: 'bytes=0-320000' }, signal: controller.signal });
       if (!resp.ok && resp.status !== 206) return;
       const arrayBuffer = await resp.arrayBuffer();
@@ -3332,15 +3333,15 @@
     if(window.PainTogether?.active&&track._listenUid){showToast(state.lang==='ru'?'Не удалось получить звук участника. Откройте «Слушать вместе» и повторите подключение звука.':'Could not receive the participant’s audio. Open Listen together and retry the audio.','!',6500);return;}
     console.warn('Audio unavailable:',error);
     let status;
-    try { status=await (await fetch(`/api/audio-status/${encodeURIComponent(track.id)}?phoneUrl=${encodeURIComponent(state.phoneUrl)}`)).json(); } catch (_) {}
+    try { status=await (await fetch(`/api/audio-status/${encodeURIComponent(track.id)}?fallbackPhoneUrl=${encodeURIComponent(state.phoneUrl)}`)).json(); } catch (_) {}
     if(request!==playbackRequest)return;
     const ru=state.lang==='ru',code=status?.issue?.code;
     const message=code==='AUDIO_NOT_ON_PHONE'
       ? (ru?'Файл трека не найден на телефоне. Обновите синхронизацию.':'Track file not found on the phone. Refresh synchronization.')
       : code==='AUDIO_PHONE_UNREADABLE'
       ? (ru?'Телефон не может прочитать этот файл. Проверьте доступ к музыке.':'The phone cannot read this file. Check music access.')
-      : code==='PHONE_UNAVAILABLE'
-      ? (ru?'Не удалось загрузить трек с телефона. Проверьте подключение и нажмите Play.':'Could not load the track from the phone. Check the connection and press Play.')
+      : code==='PHONE_UNAVAILABLE' && status.local===false
+      ? (ru?'На ПК нет копии этого трека. Откройте PAIN на телефоне в той же сети Wi-Fi и снова нажмите ▶.':'This track has no copy on this PC. Open PAIN on your phone on the same Wi-Fi and press ▶ again.')
       : (ru?'Не удалось воспроизвести файл. Нажмите Play для повторной попытки.':'Could not play the file. Press Play to retry.');
     showToast(message,'!',6500);
   }
@@ -4132,7 +4133,7 @@
         body: JSON.stringify({
           trackId: track.id,
           favorite: track.favorite ? 1 : 0,
-          phoneUrl: state.phoneUrl
+          fallbackPhoneUrl: state.phoneUrl
         })
       });
     } catch (e) {
@@ -4164,7 +4165,7 @@
         const play={...feedback,id:listening.playId,session:'pc_companion',
           finished:0};
         storePlayRecord(play, false);localSyncRevision++;
-        try{await fetch('/api/sync-stats',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({play,phoneUrl:state.phoneUrl})});}catch(_){}
+        try{await fetch('/api/sync-stats',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({play,fallbackPhoneUrl:state.phoneUrl})});}catch(_){}
       }
       return;
     }
@@ -4192,7 +4193,7 @@
         body: JSON.stringify({
           play: playRecord,
           ...playRecord,
-          phoneUrl: state.phoneUrl
+          fallbackPhoneUrl: state.phoneUrl
         })
       });
     } catch (e) {}
@@ -4523,7 +4524,14 @@
       pollUpdateDownload();
       if (notify && updateStatus.available && updateStatus.status !== 'downloading' && !updateNoticeShown) {
         updateNoticeShown = true;
-        showToast((state.lang === 'ru' ? `Доступно обновление ${updateStatus.latestVersion}` : `Update ${updateStatus.latestVersion} is available`) + (updateStatus.notes ? ': ' + updateStatus.notes.slice(0, 240) : ''), '↑', 9000);
+        const version = updateStatus.latestVersion;
+        if (updateStatus.status === 'ready' && window.PainNetwork?.autoUpdateDownloads === false) {
+          showToast(state.lang === 'ru'
+            ? `Доступна PAIN ${version}. Автозагрузка выключена. Обновить можно в настройках.`
+            : `PAIN ${version} is available. Automatic downloads are off. Update in Settings.`, '↓', 4000)?.setAttribute('role','status');
+        } else {
+          showToast((state.lang === 'ru' ? `Доступно обновление ${version}` : `Update ${version} is available`) + (updateStatus.notes ? ': ' + updateStatus.notes.slice(0, 240) : ''), '↑', 9000);
+        }
       }
     } catch (_) {
       updateStatus = { ...(updateStatus || {}), status: 'error' };
@@ -4865,35 +4873,41 @@
   }
 
   // --- DISCOVERY & ZERO-TOUCH AUTO-SYNC ---
-  const rememberPhoneAddress = url => {
+  const rememberPhoneAddress = (url, updateInput) => {
     state.phoneUrl = url;
-    DOM.phoneIpInput.value = url;
+    if(updateInput)DOM.phoneIpInput.value = url;
     localStorage.setItem('pain_phone_url', url);
   };
-  let checkingPhone=false, appliedSyncRevision=0;
+  // A later Check or Sync takes precedence over an older discovery or confirmation.
+  let checkingPhone=false, appliedSyncRevision=0, phoneSelection=0;
   function startDiscoveryPolling() {
     let lastPoll = 0, polling = false;
     async function poll() {
       if (polling || document.hidden || Date.now() - lastPoll < PerformanceMode.get(state.performanceMode).discoveryMs) return;
       lastPoll = Date.now();
       polling=true;
+      const selection=phoneSelection;
       try {
         const read=path=>fetch(path,{signal:AbortSignal.timeout(3000)}).then(res=>res.ok?res.json():null).catch(()=>null);
         const [list,status]=await Promise.all([read('/api/devices'),read('/api/sync-status')]);
-        if(Array.isArray(list)){
+        if(Array.isArray(list)&&!checkingPhone&&!syncBusy&&selection===phoneSelection){
+          const previous=state.devices[0];
           state.devices=list;
           const phone=list[0];
           if(phone){
             DOM.sidebarDot.classList.add('connected');
             DOM.sidebarStatusText.textContent=phone.name;
             DOM.sidebarDetailText.textContent=`${phone.ip}:${phone.port} · ${phone.tracks} ${state.lang==='ru'?'треков':'tracks'}`;
-            if(phone.url&&phone.url!==state.phoneUrl&&!checkingPhone&&!syncBusy&&document.activeElement!==DOM.phoneIpInput&&DOM.phoneIpInput.value.trim()===state.phoneUrl){
-              rememberPhoneAddress(phone.url);
+            if(previous?.url!==phone.url || previous?.tracks!==phone.tracks)
+              DOM.deviceInfoText.textContent=`${state.lang==='ru'?'Подключено':'Connected'} · ${phone.name} · ${phone.tracks} ${state.lang==='ru'?'треков':'tracks'}`;
+            if(phone.url&&phone.url!==state.phoneUrl){
+              rememberPhoneAddress(phone.url, DOM.phoneIpInput.value.trim()===state.phoneUrl);
             }
-          }else if(DOM.sidebarDot.classList.contains('connected')){
+          }else{
             DOM.sidebarDot.classList.remove('connected');
-            DOM.sidebarStatusText.textContent=state.lang==='ru'?'Телефон не найден':'Phone not found';
-            DOM.sidebarDetailText.textContent=state.lang==='ru'?'Проверьте Wi-Fi':'Check Wi-Fi';
+            DOM.sidebarStatusText.textContent=state.lang==='ru'?'Телефон не обнаружен':'No phone detected';
+            DOM.sidebarDetailText.textContent=state.lang==='ru'?'Доступна музыка на ПК':'Music on this PC is available';
+            if(previous)DOM.deviceInfoText.textContent=DOM.sidebarStatusText.textContent;
           }
         }
         showSyncStatus(status);
@@ -4907,12 +4921,14 @@
   async function checkConnection() {
     if(checkingPhone)return false;
     const address=DOM.phoneIpInput.value.trim();
+    const selection=++phoneSelection;
     checkingPhone=true;DOM.connectBtn.disabled=true;
     try {
       const res=await fetch('/api/phone-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneUrl:address}),signal:AbortSignal.timeout(8000)});
       const data = await res.json();
+      if(selection!==phoneSelection)return false;
       if(!res.ok){const error=new Error('Phone not verified');error.code=data.code;throw error;}
-      if(DOM.phoneIpInput.value.trim()===address)rememberPhoneAddress(data.url);
+      rememberPhoneAddress(data.url, DOM.phoneIpInput.value.trim()===address);
       DOM.sidebarDot.classList.add('connected');
       DOM.sidebarStatusText.textContent = `${data.appName} (${data.device || 'Android'})`;
       DOM.sidebarDetailText.textContent = `${data.url} · ${data.tracks} ${state.lang==='ru'?'треков':'tracks'}`;
@@ -4920,6 +4936,7 @@
       showSyncStatus({state:'ok'});
       return true;
     } catch (e) {
+      if(selection!==phoneSelection)return false;
       const messages={address:['Введите адрес из PAIN на телефоне, например 192.168.1.5:8865.','Enter the address shown in PAIN on the phone, for example 192.168.1.5:8865.'],device:['По этому адресу ответило другое приложение. Сверьте адрес в PAIN на телефоне.','Another app answered at this address. Check the address in PAIN on the phone.'],connection:['Телефон не ответил. Откройте PAIN на нём, сверьте адрес и попробуйте снова.','The phone did not respond. Open PAIN on it, check its address and try again.']};
       DOM.deviceInfoText.textContent=(messages[e.code]||messages.connection)[state.lang==='ru'?0:1];
       return false;
@@ -4953,6 +4970,7 @@
     if (syncBusy) return;
     syncBusy = true;
     const revision = localSyncRevision;
+    const selection = background ? phoneSelection : ++phoneSelection;
     const address=(DOM.phoneIpInput.value.trim()||state.phoneUrl).replace(/\/+$/, '');
     if (!background) {
       DOM.progressBanner.classList.add('active');
@@ -4972,7 +4990,7 @@
         payload={library,stats,djState,companion:{}};
       }else{
         payload=await read('/api/sync-phone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneUrl:address})});
-        if(payload.phoneUrl&&DOM.phoneIpInput.value.trim().replace(/\/+$/,'')===address)rememberPhoneAddress(payload.phoneUrl);
+        if(payload.phoneUrl&&selection===phoneSelection)rememberPhoneAddress(payload.phoneUrl, DOM.phoneIpInput.value.trim().replace(/\/+$/,'')===address);
       }
       const {library: libData, stats, djState,companion} = payload;
       if (!Array.isArray(libData?.tracks) || !Array.isArray(stats?.plays)) throw new Error('Invalid sync snapshot');
@@ -5043,7 +5061,7 @@
         if(state.cachedTracks.has(safeId))continue;
         DOM.progressTaskTitle.textContent=`${state.lang==='ru'?'Кэширование':'Caching'}: ${track.title} (${index+1}/${tracks.length})`;
         try{
-          const res=await fetch(`/api/preload-track/${encodeURIComponent(track.id)}?phoneUrl=${encodeURIComponent(base)}`,{method:'POST',signal:AbortSignal.timeout(125000)});
+          const res=await fetch(`/api/preload-track/${encodeURIComponent(track.id)}?fallbackPhoneUrl=${encodeURIComponent(base)}`,{method:'POST',signal:AbortSignal.timeout(125000)});
           if(!res.ok){
             const error=await res.json().catch(()=>({}));
             if(error.code==='PHONE_UNAVAILABLE'){interrupted=true;break;}
@@ -5092,9 +5110,17 @@
         prefs=await res.json();
       }catch(_){failed=true;}
       finally{busy=false;render(prefs);}
+      if (prefs?.autoUpdates === true) {
+        localStorage.removeItem('pain_manual_update_hint');
+      } else if (prefs?.autoUpdates === false && !localStorage.getItem('pain_manual_update_hint')) {
+        showToast(state.lang === 'ru'
+          ? 'Автопроверка обновлений выключена. Проверить можно в настройках.'
+          : 'Automatic update checks are off. Check for updates in Settings.', 'ℹ', 4000)?.setAttribute('role','status');
+        localStorage.setItem('pain_manual_update_hint','1');
+      }
     }
     for(const [key,input] of elements)input.addEventListener('change',()=>request({[key]:input.type==='checkbox'?input.checked:input.value}));
-    request();
+    return request();
   }
 
   // --- EVENT LISTENERS SETUP ---

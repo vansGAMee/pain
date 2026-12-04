@@ -99,10 +99,10 @@ const LAST_IP_FILE = path.join(DATA_DIR, 'last_phone_ip.txt');
 let discoveredDevices = [];
 let hasAutoSynced = false;
 let autoSyncBusy = false;
-let lastFullSync=0,lastLibraryPull=0,lastSyncDevice='',nextAutoSyncAt=0,syncRevision=0;
+let lastFullSync=0,lastLibraryPull=0,lastSyncDevice='',autoSyncRetry=null,syncRevision=0;
 let syncStatus={state:'idle',at:0};
 const PHONE_FRESH_MS=90000;
-const lastProbe=new Map(),fullExchanges=new Map();
+const lastProbe=new Map(),probing=new Set(),fullExchanges=new Map();
 const busyFlushes=new Set(),flushRetry=new Map();
 function phoneBase(input){
   if(typeof input!=='string'||!input.trim()||input.length>500)throw Error('Invalid phone address');
@@ -118,8 +118,8 @@ function rememberPhone(base){
   const url=new URL(base);
   try{dataGuard.safeWrite(LAST_IP_FILE,`${url.hostname}:${url.port||80}`);}catch(_){}
 }
-function currentDevices(){
-  const preferred=savedPhone(),now=Date.now();
+function currentDevices(preferred=savedPhone()){
+  const now=Date.now();
   discoveredDevices=discoveredDevices.filter(device=>now-device.lastSeen<PHONE_FRESH_MS);
   return [...discoveredDevices].sort((a,b)=>Number(b.url===preferred)-Number(a.url===preferred)||b.lastSeen-a.lastSeen);
 }
@@ -174,22 +174,39 @@ function registerDevice(base,info) {
   if (existing) {
     Object.assign(existing, device);
   } else {
+    const preferred=savedPhone();
+    const previous=discoveredDevices.find(d=>d.url===preferred && Date.now()-d.lastSeen<PHONE_FRESH_MS);
     discoveredDevices.push(device);
     console.log(`[Discovery] Found Android device: ${device.name} at http://${device.ip}:${device.port} (${device.tracks} tracks)`);
+    // Keep a reachable preferred phone. After a DHCP change its old address
+    // may still be listed for 90 seconds despite a verified new announcement.
+    if(previous){
+      probeDevice(previous.ip,previous.port,3000,true);
+      return device;
+    }
   }
   triggerBackgroundAutoSync();
   return device;
 }
 
-async function probeDevice(ip, port = MOBILE_HTTP_PORT, timeoutMs = 1500) {
-  try{
-    const base=phoneBase(`http://${ip}:${port}`),now=Date.now();
-    const known=discoveredDevices.some(device=>device.url===base&&now-device.lastSeen<PHONE_FRESH_MS);
-    if(now-(lastProbe.get(base)||0)<(known?30000:6000))return null;
-    lastProbe.delete(base);lastProbe.set(base,now);
-    if(lastProbe.size>512)lastProbe.delete(lastProbe.keys().next().value);
+async function probeDevice(ip, port = MOBILE_HTTP_PORT, timeoutMs = 1500, recheck = false) {
+  let base;
+  try{base=phoneBase(`http://${ip}:${port}`);}catch(_){return null;}
+  const now=Date.now(),known=discoveredDevices.find(device=>device.url===base && now-device.lastSeen<PHONE_FRESH_MS);
+  if(probing.has(base)||(!recheck && now-(lastProbe.get(base)||0)<(known?30000:6000)))return null;
+  const lastSeen=known?.lastSeen;
+  probing.add(base);
+  lastProbe.delete(base);lastProbe.set(base,now);
+  if(lastProbe.size>512)lastProbe.delete(lastProbe.keys().next().value);
+  try {
     return registerDevice(base,await verifyPhone(base,timeoutMs));
-  }catch(_){return null;}
+  } catch(_) {
+    if(known && known.lastSeen===lastSeen){
+      discoveredDevices=discoveredDevices.filter(device=>device!==known);
+      triggerBackgroundAutoSync();
+    }
+    return null;
+  } finally { probing.delete(base); }
 }
 
 const PENDING_UPLOADS_FILE = path.join(DATA_DIR, 'pending-uploads.json');
@@ -296,12 +313,13 @@ async function processPendingTrackUploads(base) {
 // Background auto-sync function with debounce
 let autoSyncTimeout = null;
 function triggerBackgroundAutoSync() {
-  if(process.env.PAIN_DISCOVERY==='false'||network.state().sync==='manual'||autoSyncBusy||autoSyncTimeout||Date.now()<nextAutoSyncAt)return;
+  if(process.env.PAIN_DISCOVERY==='false'||network.state().sync==='manual'||autoSyncBusy||autoSyncTimeout)return;
   autoSyncTimeout = setTimeout(async () => {
     autoSyncTimeout = null;
     const mode=network.state().sync,device=currentDevices()[0];
     if(autoSyncBusy||mode==='manual'||!device)return;
     const base=device.url,now=Date.now();
+    if(autoSyncRetry?.base===base && now<autoSyncRetry.after)return;
     const full=!hasAutoSynced||base!==lastSyncDevice||now-lastFullSync>=(mode==='sparse'?15:5)*60000;
     if(!full&&(mode==='sparse'||now-lastLibraryPull<60000))return;
     autoSyncBusy = true;
@@ -312,12 +330,14 @@ function triggerBackgroundAutoSync() {
       if(full)await syncPhone(base);else await phoneSync.refreshLibrary(base);
       lastLibraryPull=Date.now();
       syncStatus={state:'ok',at:lastLibraryPull};
-    } catch (error) {nextAutoSyncAt=Date.now()+60000;syncFailed(error);}
+    } catch (error) {autoSyncRetry={base,after:Date.now()+60000};syncFailed(error);}
     finally {
       if(snapshot()!==previous)syncRevision=Math.max(Date.now(),syncRevision+1);
       autoSyncBusy=false;
     }
-    if(syncStatus.state==='ok'&&network.state().sync!=='manual')processPendingTrackUploads(base);
+    const selected=currentDevices()[0];
+    if(selected && selected.url!==base)triggerBackgroundAutoSync();
+    else if(selected && syncStatus.state==='ok'&&network.state().sync!=='manual')processPendingTrackUploads(base);
   }, 1000);
 }
 
@@ -478,8 +498,15 @@ const MIME_TYPES = {
   '.flac': 'audio/flac'
 };
 
-function getMobilePhoneBaseUrl() {
-  return currentDevices()[0]?.url||savedPhone();
+function getMobilePhoneBaseUrl(fallback='') {
+  const preferred=savedPhone();
+  const selected=currentDevices(preferred)[0]?.url || preferred;
+  if(selected || !fallback)return selected;
+  try{return phoneBase(fallback);}catch(_){return '';}
+}
+
+function audioPhoneAddress(url) {
+  return url.searchParams.get('phoneUrl') || getMobilePhoneBaseUrl(url.searchParams.get('fallbackPhoneUrl') || '');
 }
 
 let trackMimeCache = new Map();
@@ -828,7 +855,7 @@ const server = http.createServer((req, res) => {
           if(!input||typeof input!=='object'||Array.isArray(input))return send(400,{error:'Invalid network settings'});
           const previous=network.state(),next=network.update(input);
           if(previous.profileGenres&&!next.profileGenres)genres.cancelSeed();
-          if(previous.sync!==next.sync&&next.sync!=='manual'){nextAutoSyncAt=0;triggerBackgroundAutoSync();}
+          if(previous.sync!==next.sync&&next.sync!=='manual'){autoSyncRetry=null;triggerBackgroundAutoSync();}
           return send(200,next);
         }catch(error){return send(400,{error:error.message});}
       });return;
@@ -1126,7 +1153,7 @@ const server = http.createServer((req, res) => {
       try{
         const info=await verifyPhone(base,6000);
         rememberPhone(base);
-        nextAutoSyncAt=0;
+        autoSyncRetry=null;
         registerDevice(base,info);
         return send(200,{...info,url:base});
       }catch(error){return send(502,{code:error.message==='Not a PAIN device'?'device':'connection'});}
@@ -1428,12 +1455,12 @@ const server = http.createServer((req, res) => {
   if (pathname.startsWith('/api/audio-status/') && req.method === 'GET') {
     const id=decodeURIComponent(pathname.substring('/api/audio-status/'.length));
     res.writeHead(200,{'Content-Type':'application/json'});
-    res.end(JSON.stringify({local:Boolean(getResolvedAudioFilePath(id)),issue:ensureAudio.getStatus(id,url.searchParams.get('phoneUrl')||undefined)}));return;
+    res.end(JSON.stringify({local:Boolean(getResolvedAudioFilePath(id)),issue:ensureAudio.getStatus(id,audioPhoneAddress(url))}));return;
   }
   if (pathname.startsWith('/api/cached-track/')) {
     const trackId=decodeURIComponent(pathname.substring('/api/cached-track/'.length));
     if(phoneSync.removals.ids.has(trackId)){res.writeHead(410);res.end();return;}
-    playbackStream(req,res,trackId,{phoneUrl:url.searchParams.get('phoneUrl')||undefined,refresh:url.searchParams.get('refresh')==='1'});return;
+    playbackStream(req,res,trackId,{phoneUrl:audioPhoneAddress(url),refresh:url.searchParams.get('refresh')==='1'});return;
   }
 
   if (pathname.startsWith('/api/preload-track/') && req.method === 'POST') {
@@ -1442,7 +1469,7 @@ const server = http.createServer((req, res) => {
     const send=(status,value)=>{if(!res.destroyed){res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));}};
     if(getResolvedAudioFilePath(trackId,true))return send(200,{status:'already_cached'});
     let base;
-    try{base=phoneBase(url.searchParams.get('phoneUrl')||getMobilePhoneBaseUrl());}
+    try{base=phoneBase(audioPhoneAddress(url));}
     catch(_){return send(400,{code:'PHONE_UNAVAILABLE',error:'Invalid phone address'});}
     ensureAudio(trackId,{base}).then(()=>send(200,{status:'cached',trackId}))
       .catch(error=>send(502,{code:ensureAudio.getStatus(trackId,base)?.code,error:error.message}));
@@ -1649,14 +1676,19 @@ function generateProceduralCoverSvg(title = 'Pain', artist = 'Audio') {
         const parsed = JSON.parse(body);
         if (pathname === '/api/sync-like') { phoneSync.favorite(parsed.trackId, parsed.favorite); persisted = true; }
         if (pathname === '/api/sync-stats') {
-          const {phoneUrl, ...play} = parsed; phoneSync.play(parsed.play || play); persisted = true;
+          const {phoneUrl, fallbackPhoneUrl, ...play} = parsed; phoneSync.play(parsed.play || play); persisted = true;
         }
         if(persisted&&network.state().sync!=='auto')return send(200,{status:'ok',syncedToPhone:false});
-        const address=parsed.phoneUrl || getMobilePhoneBaseUrl();
+        const address=parsed.phoneUrl || getMobilePhoneBaseUrl(parsed.fallbackPhoneUrl);
         if(persisted&&!address)return send(200,{status:'ok',syncedToPhone:false});
         const base=phoneBase(address);
         if (pathname === '/api/sync-phone') {
           const snapshots = await syncPhone(base);
+          // A manual exchange can select a phone before its first announcement.
+          if(savedPhone()===base && getMobilePhoneBaseUrl()!==base){
+            const address=new URL(base);
+            await probeDevice(address.hostname,Number(address.port||80),3000,true);
+          }
           syncStatus={state:'ok',at:Date.now()};
           send(200, {status:'ok', phoneUrl:base, ...snapshots});
         } else {
@@ -1676,6 +1708,10 @@ function generateProceduralCoverSvg(title = 'Pain', artist = 'Audio') {
   if (found) {
     const ext = path.extname(found.file).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    if (safePath === '/year-recap/index.html') {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'");
+    }
     if(res.destroyed)return;res.writeHead(200, { 'Content-Type': contentType,'Content-Length':found.size });
     if(req.method==='HEAD'){res.end();return;}
     const stream=fs.createReadStream(found.file);stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);

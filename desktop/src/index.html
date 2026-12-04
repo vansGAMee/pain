@@ -30,6 +30,7 @@
   <link rel="stylesheet" href="carbon-theme.css">
   <link rel="stylesheet" href="mix-reduction.css">
   <link rel="stylesheet" href="mood-dialog.css">
+  <link rel="stylesheet" href="year-recap/entry.css">
 </head>
 <body>
 
@@ -178,6 +179,7 @@
         </div>
 
         <div class="top-bar-right">
+          <button type="button" class="btn-minimal recap-entry" data-recap-open hidden aria-haspopup="dialog"><i aria-hidden="true"></i><span data-en="Year in music" data-ru="Итоги года">Итоги года</span></button>
           <button type="button" class="btn-minimal" id="moodOpen" aria-haspopup="dialog" aria-controls="moodDialog" aria-keyshortcuts="Alt+M">
             <span class="mood-bars" aria-hidden="true"><i></i><i></i><i></i></span>
             <span data-en="By mood" data-ru="По настроению">По настроению</span>
@@ -416,6 +418,7 @@
               <div class="view-subheading" data-en="Complete listening metrics, habits, and charts synchronized across PC & Android." data-ru="Полная статистика прослушиваний, привычки и графики, синхронизированные с телефоном.">Complete listening metrics, habits, and charts synchronized across PC & Android.</div>
             </div>
             <div class="view-hero-actions">
+              <button type="button" class="btn-minimal recap-entry" data-recap-open hidden aria-haspopup="dialog"><i aria-hidden="true"></i><span data-en="Year in music" data-ru="Итоги года">Итоги года</span></button>
               <span class="insights-streak-badge" id="statStreakBadge">
                 <span class="streak-flame">🔥</span>
                 <span id="statStreakText">0 day streak</span>
@@ -569,7 +572,7 @@
           <div class="sync-grid">
             <div class="sync-card">
               <div class="sync-card-title" data-en="Mobile Device" data-ru="Мобильное устройство">Mobile Device</div>
-              <div class="sync-card-sub" data-en="Automatically discovered via local Wi-Fi ARP and UDP broadcasts." data-ru="Автоматически обнаружено в локальной сети Wi-Fi.">Automatically discovered via local Wi-Fi ARP and UDP broadcasts.</div>
+              <div class="sync-card-sub" data-en="Open PAIN on your phone on the same Wi-Fi. Your PC connects automatically." data-ru="Откройте PAIN на телефоне в той же сети Wi-Fi. Компьютер подключится автоматически.">Open PAIN on your phone on the same Wi-Fi. Your PC connects automatically.</div>
 
               <div class="ip-connect-row">
                 <input type="text" class="ip-input" id="phoneIpInput" placeholder="http://192.168.1.X:8865">
@@ -982,6 +985,10 @@
           <div class="settings-section-head">
             <div class="settings-section-title" data-en="Everyday comfort" data-ru="Для себя">Для себя</div>
             <div class="settings-section-desc" data-en="Small details that make listening yours. Saved on this device." data-ru="Детали для комфортного прослушивания. Сохраняются на этом устройстве.">Детали для комфортного прослушивания. Сохраняются на этом устройстве.</div>
+          </div>
+          <div class="fluid-setting-row bpm-row">
+            <label for="recapEnabled" data-ru="Показывать итоги года в декабре" data-en="Show Year in music in December">Показывать итоги года в декабре</label>
+            <label class="switch-label"><input id="recapEnabled" type="checkbox" checked><span class="switch-slider round"></span></label>
           </div>
           <div class="fluid-setting-row comfort-limit-row">
             <div class="fluid-row-label">
@@ -1507,6 +1514,7 @@
   <script src="update-screen.js"></script>
   <script src="mix-reduction.js"></script>
   <script src="mood-mix.js"></script>
+  <script src="year-recap/entry.js"></script>
   <script src="app.js"></script>
   <script src="mood-dialog.js"></script>
   <script src="artist-card.js"></script>

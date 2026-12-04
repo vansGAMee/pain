@@ -26,6 +26,9 @@ test('proxy honors seek ranges; complete cache supports suffix ranges; snapshots
  await new Promise((resolve,reject)=>{let output='';const timer=setTimeout(()=>reject(new Error('Server startup timeout')),5000);child.stdout.on('data',b=>{output+=b;if(output.includes('Web UI:')){clearTimeout(timer);resolve();}});child.once('error',reject);});
  const root=`http://127.0.0.1:${port}`;
  const url=`${root}/api/cached-track/test?phoneUrl=${encodeURIComponent('http://127.0.0.1:'+phone.address().port)}`;
+ const legacy=await fetch(root+'/api/cached-track/test?fallbackPhoneUrl='+encodeURIComponent('127.0.0.1:'+phone.address().port),{headers:{Range:'bytes=0-31'}});
+ assert.equal(legacy.status,206,'use the address saved by an older window when the server has no known phone');
+ assert.deepEqual(Buffer.from(await legacy.arrayBuffer()),bytes.subarray(0,32));
  let r=await fetch(url,{headers:{Range:'bytes=500-799'}});assert.equal(r.status,206);assert.equal(r.headers.get('content-range'),'bytes 500-799/4096');assert.deepEqual(Buffer.from(await r.arrayBuffer()),bytes.subarray(500,800));
  assert.equal(fs.existsSync(path.join(data,'cache/test.mp3')),false);
  r=await fetch(url);assert.equal(r.status,200);assert.deepEqual(Buffer.from(await r.arrayBuffer()),bytes);

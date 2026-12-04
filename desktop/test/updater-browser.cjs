@@ -6,10 +6,11 @@ const fs=require('node:fs/promises'),path=require('node:path'),assert=require('n
  try{
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{localStorage.setItem('pain_theme','form-night');localStorage.setItem('pain_performance_mode','balanced');localStorage.setItem('pain_lang','en');});
-  let installs=0,polls=0,updated=false,finishInstall;
+  let installs=0,polls=0,updated=false,finishInstall,autoUpdates=true;
   const status=()=>({currentVersion:updated?'1.5.1':'1.5.0',latestVersion:'1.5.1',status:updated?'error':'ready',available:!updated,canInstall:!updated});
   await page.route('**/*',async route=>{
    const u=new URL(route.request().url());
+   if(u.pathname==='/api/network-preferences')return route.fulfill({json:{autoUpdates,autoUpdateDownloads:false}});
    if(u.pathname==='/api/install-update'){
     installs++;
     await new Promise(resolve=>finishInstall=resolve);
@@ -27,6 +28,8 @@ const fs=require('node:fs/promises'),path=require('node:path'),assert=require('n
    catch(_){await route.fulfill({status:404,body:''});}
   });
   await page.goto('http://pain.test');
+  await page.waitForFunction(()=>document.querySelector('.toast[role="status"]')?.textContent.includes('Automatic downloads are off'));
+  assert.equal(await page.locator('#updateScreen').evaluate(e=>e.open),false);
   await page.evaluate(()=>localStorage.setItem('pain_favorite_moments','{"keep":42}'));
   await page.click('#sidebarSettingsBtn');await page.waitForFunction(()=>document.querySelector('#updateActionBtn').textContent==='Update');
   await page.click('#updateActionBtn');
@@ -57,6 +60,13 @@ const fs=require('node:fs/promises'),path=require('node:path'),assert=require('n
   assert.equal(await page.evaluate(()=>localStorage.getItem('pain_favorite_moments')),'{"keep":42}');
   assert.deepEqual(errors,[]);
   assert.equal(await page.locator('#updateScreen').evaluate(e=>e.open),false,'the new version does not reopen the update screen');
+  autoUpdates=false;
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('.toast[role="status"]')?.textContent.includes('Automatic update checks are off'));
+  await page.reload();
+  await page.waitForFunction(()=>window.PainNetwork?.autoUpdates===false);
+  assert.equal(await page.locator('.toast[role="status"]').count(),0,'the disabled-check hint does not repeat on every launch');
+  assert.equal(installs,2);
   console.log('PASS: animated update screen, reduced motion, failure/recheck, duplicate click blocked, restart disconnect, new-version reload, preferences preserved');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});

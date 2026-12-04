@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>PAIN · Итоги года</title>
+    <link rel="stylesheet" href="viewer.css" />
+  </head>
+  <body>
+    <main id="viewer">
+      <header>
+        <h1 id="heading">Итоги года</h1>
+        <button id="close" type="button" aria-label="Закрыть">×</button>
+      </header>
+      <nav id="chapters" aria-label="Главы"></nav>
+      <div id="stage">
+        <canvas id="poster" width="540" height="960" role="img"></canvas>
+        <p id="message" role="status">…</p>
+      </div>
+      <footer>
+        <button id="back" type="button" aria-label="Назад">←</button
+        ><span id="position" aria-live="polite"></span
+        ><button id="next" type="button" aria-label="Далее">→</button
+        ><button id="save" type="button">Сохранить PNG</button>
+      </footer>
+      <p id="announcement" class="sr" role="status"></p>
+    </main>
+    <script src="../listening-records.js"></script>
+    <script src="../listening-insights.js"></script>
+    <script src="model.js"></script>
+    <script src="poster.js"></script>
+    <script src="viewer.js"></script>
+  </body>
+</html>

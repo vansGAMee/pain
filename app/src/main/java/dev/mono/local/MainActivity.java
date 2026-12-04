@@ -35,7 +35,10 @@ public final class MainActivity extends Activity {
   private final android.util.SparseIntArray scrollPositions = new android.util.SparseIntArray();
   private Parcelable libraryPosition, pendingLibraryPosition;
   private String savedLibraryKey = "", builtLibraryKey = "";
-  private TextView handoffView;
+  private TextView handoffView, recapEntry;
+  private Dialog recapDialog;
+  private final Runnable recapClock = this::refreshRecapSeason;
+
   private int insightsPeriod=7,insightsRequest;
   private Repository.Stats insightsSource;
   private ScrollView insightsScroll;
@@ -178,6 +181,7 @@ public final class MainActivity extends Activity {
     super.onResume();
     app.syncServer.start();
     resumed = true;
+    refreshRecapSeason();
     handler.removeCallbacks(ticker);
     handler.post(ticker);
     app.refreshStats();
@@ -188,6 +192,7 @@ public final class MainActivity extends Activity {
   protected void onPause() {
     super.onPause();
     resumed = false;
+    handler.removeCallbacks(recapClock);
     updatePlayback();
     handler.removeCallbacks(ticker);
     if (app.service != null) app.service.checkpoint();
@@ -195,6 +200,7 @@ public final class MainActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    if (recapDialog != null) recapDialog.dismiss();
     app.listeners.remove(dataListener);
     handler.removeCallbacksAndMessages(null);
     if (player != null) player.removeListener(playerListener);
@@ -374,6 +380,8 @@ public final class MainActivity extends Activity {
     mobileDock.select(page);
     mobileDock.setVisibility(page == 0 || page == 2 || page == 3 || page == 4 || page == 5
         ? View.VISIBLE : View.GONE);
+    recapEntry = null;
+    if (page == 0 || page == 3) addRecapEntry();
     if (page == 2) {
       buildLibrary();
     } else if(page==3){scene=null;buildInsights();
@@ -386,7 +394,7 @@ public final class MainActivity extends Activity {
       scroll.setVerticalScrollBarEnabled(false);
       scene = new DesignScene(this, page, scale, 40, end, hidden(page));
       scroll.addView(scene, new ScrollView.LayoutParams(-1, sx(end - 40)));
-      body.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
+      body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
       restoreScroll(scroll, scrollPositions.get(page, 0));
     }
     setupActions();
@@ -637,7 +645,7 @@ public final class MainActivity extends Activity {
       insightsScroll.addView(insightsPanel);
     }
     if (insightsScroll.getParent() == null) {
-      body.addView(insightsScroll, new LinearLayout.LayoutParams(-1, -1));
+      body.addView(insightsScroll, new LinearLayout.LayoutParams(-1, 0, 1));
       restoreScroll(insightsScroll, scrollPositions.get(3, 0));
     }
     pageScroll = insightsScroll;
@@ -2579,6 +2587,43 @@ public final class MainActivity extends Activity {
         .show();
   }
 
+  private void addRecapEntry() {
+    MobilePalette palette = new MobilePalette(app);
+    Button button = new Button(this);
+    button.setAllCaps(false);
+    button.setText(isRu() ? "◉    Итоги года" : "◉    Year in music");
+    button.setContentDescription(isRu() ? "Итоги года" : "Year in music");
+    button.setTextColor(palette.ink);
+    GradientDrawable background = new GradientDrawable();
+    background.setColor(palette.surface);
+    background.setStroke(dp(1), palette.accent);
+    background.setCornerRadius(dp(palette.carbon ? 6 : 22));
+    button.setBackground(background);
+    button.setMinHeight(dp(48));
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+    params.setMargins(dp(18), dp(4), dp(18), dp(4));
+    params.gravity = Gravity.END;
+    body.addView(button, params);
+    recapEntry = button;
+    button.setOnClickListener(v -> {
+      if (YearRecapDialog.available(app) && (recapDialog == null || !recapDialog.isShowing()))
+        recapDialog = YearRecapDialog.open(this, app);
+    });
+    refreshRecapSeason();
+  }
+
+  private void refreshRecapSeason() {
+    boolean visible = YearRecapDialog.available(app);
+    if (recapEntry != null) recapEntry.setVisibility(visible ? View.VISIBLE : View.GONE);
+    if (!visible && recapDialog != null) recapDialog.dismiss();
+    handler.removeCallbacks(recapClock);
+    if (resumed) {
+      java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
+      java.time.ZonedDateTime midnight = now.toLocalDate().plusDays(1).atStartOfDay(now.getZone());
+      handler.postDelayed(recapClock, java.time.Duration.between(now, midnight).toMillis() + 20);
+    }
+  }
+
   private void comfortSettings() {
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
@@ -2610,6 +2655,11 @@ public final class MainActivity extends Activity {
         isRu() ? "Без вращения диска и анимированных переходов." : "No spinning disc or animated transitions.",
         !app.prefs.getBoolean("motion", true), enabled -> {
           app.prefs.edit().putBoolean("motion", !enabled).apply(); updatePlayback();
+        });
+    comfortToggle(box, isRu() ? "Итоги года" : "Year in music",
+        isRu() ? "Показывать кнопку с персональными плакатами в декабре." : "Show your personal music posters in December.",
+        app.prefs.getBoolean("yearRecap", true), enabled -> {
+          app.prefs.edit().putBoolean("yearRecap", enabled).apply(); refreshRecapSeason();
         });
     comfortToggle(box, isRu() ? "Сохранять историю" : "Save listening history",
         isRu() ? "Когда выключено, новые прослушивания и пропуски не влияют на статистику и вкус. Прежняя история и лайки остаются."
@@ -3193,6 +3243,10 @@ public final class MainActivity extends Activity {
   @Override
   public void onActivityResult(int code, int result, Intent data) {
     super.onActivityResult(code, result, data);
+    if (code == YearRecapDialog.SAVE_PNG) {
+      YearRecapDialog.finishSave(this, app, result == RESULT_OK && data != null ? data.getData() : null);
+      return;
+    }
     if (result != RESULT_OK || data == null) return;
     Uri uri = data.getData();
     if(code==WALLPAPER&&uri!=null){saveWallpaper(uri);return;}

@@ -4,7 +4,7 @@ android {
  compileSdk 36
  defaultConfig {
   applicationId 'dev.mono.local'; minSdk 26; targetSdk 35
-  versionCode 52; versionName '1.10.3'
+  versionCode 53; versionName '1.11.0'
   testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
  }
  buildFeatures { buildConfig true }
@@ -49,3 +49,14 @@ postMessage({ready:true});
 }
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/musicAssets'))
 tasks.named('preBuild').configure { dependsOn(generateMusicEngine) }
+
+def recapAssets = tasks.register('generateYearRecapAssets', Sync) {
+ from(rootProject.file('desktop/src')) {
+  include 'listening-records.js', 'listening-insights.js', 'year-recap/**'
+  exclude 'year-recap/entry.*'
+ }
+ from(rootProject.file('desktop/assets')) { include 'Manrope.ttf', 'Manrope-OFL.txt'; into 'assets' }
+ into layout.buildDirectory.dir('generated/recapAssets')
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/recapAssets'))
+tasks.named('preBuild').configure { dependsOn(recapAssets) }
